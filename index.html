@@ -1,0 +1,383 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>跨年葡萄倒數</title>
+<meta name="claude:search" content="60 秒跨年倒數計時器，搭配 12 顆葡萄。點一下畫面開始，吃完再點一下，抽一張每次都不同的螢光色像素戀愛籤；60 秒到會自動結束。像素風格的白底灰棕斑貓頭像小精靈一樣繞著圓圈，嘴巴瞬間張成大圓洞吃掉一顆顆綠色像素葡萄，每 5 秒一顆。黑色背景。Pixel art New Year twelve grapes countdown timer with a love fortune slip, Pac-Man style cat.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=DotGothic16&family=Press+Start+2P&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#100e17;--white:#fff6e6;--dim:#a39db3;--cat:#f7a440}
+*{box-sizing:border-box;min-width:0}
+html{overflow-x:clip}
+body{margin:0;background:var(--bg);color:var(--white);font:400 16px/1.6 "DotGothic16","PingFang TC","Microsoft JhengHei",monospace}
+button{font:inherit;color:inherit;cursor:pointer;-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+#stage{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;width:100%;min-height:100vh;min-height:100dvh;padding:20px 0 88px;border:0;background:none;text-align:center;user-select:none;-webkit-user-select:none}
+#stage:focus-visible{outline:4px solid var(--white);outline-offset:-10px}
+#stage span{display:block}
+#title{font-size:24px;line-height:1.3}
+#ring{position:relative;width:320px;aspect-ratio:1;container-type:inline-size}
+canvas{display:block;width:100%;height:100%;image-rendering:pixelated}
+#mid{position:absolute;inset:0;display:flex!important;flex-direction:column;align-items:center;justify-content:center}
+#num{font:400 var(--n,64px)/1.125 "Press Start 2P",monospace;white-space:nowrap}
+/* 內距讓每次換數字時整塊重畫，不留殘影 */
+#num b{display:inline-block;font-weight:400;padding:0 .125em 0 .25em;background:var(--bg)}
+#num.end{font:400 14cqw/1.2 "DotGothic16","PingFang TC",sans-serif;padding:0}
+#hint{font-size:max(16px,4cqw);line-height:1.5;margin-top:8px;color:var(--cat)}
+#sub{min-height:1.6em;color:var(--dim)}
+dialog{width:max-content;max-width:100%;max-height:100dvh;margin:auto;overflow:auto;padding:8px;border:0;background:none;color:var(--white);text-align:center}
+dialog::backdrop{background:#08070ce6}
+#paper canvas{margin:0 auto}
+#paper canvas{animation:pop .5s steps(8)}
+@keyframes pop{from{transform:translateY(-110vh)}}
+#used{margin:4px 0;font-size:16px;line-height:1.4}
+#again{display:block;margin:0 auto;padding:0;border:0;background:none}
+#again canvas{width:100%;height:100%}
+#again:hover{filter:brightness(1.08) saturate(1.2)}
+#again:active{transform:translateY(3px)}
+#again:focus-visible{outline:4px solid #fff;outline-offset:2px}
+@media(prefers-reduced-motion:reduce){#paper canvas{animation:none}}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<button id="stage" type="button" aria-describedby="hint sub">
+  <span id="title">跨年葡萄倒數</span>
+  <span id="ring">
+    <canvas id="scene" width="176" height="176" aria-hidden="true"></canvas>
+    <span id="mid">
+      <span id="num" role="timer"><b>60</b></span>
+      <span id="hint">點一下開始</span>
+    </span>
+  </span>
+  <span id="sub">吃完再點一下，抽戀愛籤</span>
+</button>
+<dialog id="slip" aria-label="戀愛籤">
+  <div id="paper"></div>
+  <p id="used"></p>
+  <button id="again" type="button" aria-label="再玩一次"><canvas aria-hidden="true"></canvas></button>
+</dialog>
+</main>
+<script>
+{
+const TOTAL=60000, EACH=TOTAL/12, $=id=>document.getElementById(id);
+const stage=$('stage'), num=$('num'), hint=$('hint'), sub=$('sub'), slip=$('slip');
+
+// ---- 像素圖 ----
+const INK={w:'#fff6e6',s:'#dccfc9',f:'#86685a',d:'#4f3b35',p:'#f2a5a5',e:'#241a20',m:'#3d0f1c',n:'#6e1a2a',t:'#d8606c',q:'#b56a68',
+  v:'#a9d64a',u:'#6fa32c',l:'#f0fbc0',b:'#9a6a3c'};
+// 貓頭 31x31，嘴巴中心在 (17,19)。三格：得意（只在吃到時）、張大嘴、小嘴（前進時和張大嘴交替）
+const oval=(x,y,cx,cy,rx,ry)=>((x-cx)/rx)**2+((y-cy)/ry)**2;
+const tri=(x,y,[ax,ay],[bx,by],[cx,cy])=>{const f=(px,py,qx,qy)=>(x-px)*(qy-py)-(y-py)*(qx-px),a=f(ax,ay,bx,by),b=f(bx,by,cx,cy),d=f(cx,cy,ax,ay);return (a>=0&&b>=0&&d>=0)||(a<=0&&b<=0&&d<=0)};
+function face(kind){
+  const open=kind!=="smug", big=kind==="big", cy=big?17:open?16.5:16, ry=big?12.6:open?11.6:10.6;
+  const g=Array.from({length:31},(_,y)=>Array.from({length:31},(_,x)=>{
+    if(kind==='small'&&oval(x,y,18,13.5,2.6,2.2)<=1)return 'm';
+    if(big){ // 圓角方形的大嘴：上緣黑邊、上半深色、下半舌頭
+      const m=Math.abs((x-18)/8.2)**2.5+Math.abs((y-19)/8.2)**2.5;
+      if(m<=1)return y<18&&m>.62?'e':y<19?'m':m>.6||y<21&&x>14&&x<20?'n':'t';
+    }
+    const h=oval(x,y,15.5,cy,13.4,ry);
+    if(h<=1){
+      if(oval(x,y,2,13,5.6,10)<1||(open?oval(x,y,8,4,5,3.6):oval(x,y,8,6,5.5,3.8))<1||oval(x,y,26,5,4.5,3)<1)return x<9&&y>14?'d':'f';
+      return h>.8&&y>cy+3?'s':'w';
+    }
+    if(y<1||(y<2&&(x<3||x>27)))return '.';  // 耳尖修圓
+    if(tri(x,y,[6,10],[4,3],[11,8])||tri(x,y,[21,7],[26,3],[25,10]))return 'p';
+    if(tri(x,y,[4,13],[1,-1],[15,7])||tri(x,y,[17,7],[29,-1],[27,12]))return 'f';
+    return '.';
+  }));
+  const put=(k,...pts)=>pts.forEach(([x,y])=>g[y][x]=k);
+  const box=(k,x,y,w,h)=>{for(let i=0;i<w;i++)for(let j=0;j<h;j++)put(k,[x+i,y+j])};
+  if(open){ // 眼睛瞇成短線，鼻子擠在中間
+    box('e',10,8,4,2);box('e',21,7,3,2);
+    box('p',16,8,4,1);box('p',17,9,2,1);
+  }else{ // 斜斜的得意眼、ω 嘴
+    box('e',13,8,3,2);box('e',11,10,5,2);
+    box('e',23,8,2,2);box('e',22,10,3,2);
+    box('p',18,12,4,2);
+    box('q',14,14,3,2);box('q',19,14,2,2);box('q',24,14,2,2);box('q',16,16,8,2);
+  }
+  return g;
+}
+// 每張臉先畫成一張小圖，轉向時整張一起轉，五官才不會變形
+const FACES={};
+for(const kind of ['smug','big','small']){
+  const f=FACES[kind]=document.createElement('canvas'); f.width=f.height=31;
+  const q=f.getContext('2d');
+  face(kind).forEach((row,y)=>row.forEach((k,x)=>{if(k!=='.'){q.fillStyle=INK[k];q.fillRect(x,y,1,1)}}));
+}
+const GRAPE=['......b....','.....b.....','...vvvvv...','..vvvvvvv..','.vvllvvvvu.','.vllvvvvvu.','.vlvvvvvvu.','.vvvvvvvvu.','.vvvvvvvuu.','.vvvvvvvuu.','..vvvvvuu..','...uuuuu...'];
+const c=$('scene').getContext('2d');
+const px=(k,x,y,w=1,h=1)=>{c.fillStyle=INK[k];c.fillRect(x,y,w,h)};
+const sprite=(rows,X,Y)=>rows.forEach((row,y)=>[...row].forEach((k,x)=>{
+  if(k==='.')return; px(k,X+x,Y+y)}));
+
+const CX=88, CY=88, R=62, STEP=360/13;
+const at=deg=>{const a=deg*Math.PI/180;return [Math.round(CX+R*Math.sin(a)),Math.round(CY-R*Math.cos(a))]};
+// (x,y) 是嘴巴中心
+function cat(deg,kind){
+  const a=deg*Math.PI/180;
+  c.save();
+  c.translate(CX+.5+R*Math.sin(a),CY+.5-R*Math.cos(a));c.rotate(a);
+  c.imageSmoothingEnabled=false;
+  c.drawImage(FACES[kind],-17.5,-19.5);
+  c.restore();
+}
+function scene(){
+  const t=(TOTAL-left)/1000, s=t%5, deg=t/5*STEP, done=state==='done'||state==='won', eaten=state==='won'?12:Math.floor(t/5);
+  c.clearRect(0,0,176,176);
+  for(let i=1;i<=eaten;i++){const [x,y]=at(i*STEP);c.fillStyle='#443d57';c.fillRect(x-1,y-1,2,2)}
+  // 咬到的瞬間露出得意表情，其餘時間嘴巴一路開合，快碰到葡萄時張大
+  const smug=done||(eaten>0&&s<.9);
+  const kind=smug?'smug':state==='idle'||s>4.5||Math.floor(s/.25)%2===0?'big':'small';
+  cat(deg,kind);
+  for(let i=eaten+1;i<=12;i++){const [gx,gy]=at(i*STEP);sprite(GRAPE,gx-5,gy-6)}
+}
+// 每個像素都對齊螢幕像素，邊緣才會銳利
+function fit(){
+  const d=window.devicePixelRatio||1, room=Math.min(document.documentElement.clientWidth-8,innerHeight-210,720);
+  const k=Math.max(1,Math.floor(room*d/176)), w=k*176/d;
+  $('scene').width=$('scene').height=k*176;c.setTransform(k,0,0,k,0,0);
+  $('ring').style.width=w+'px';
+  num.style.setProperty('--n',Math.max(1,Math.round(w*.2*d/8))*8/d+'px');
+}
+addEventListener('resize',()=>{fit();scene()});fit();
+
+// ---- 計時 ----
+// idle 待機 → running 倒數 → won 點一下吃完，抽籤／done 60 秒到
+let state='idle', left=TOTAL, endAt=0, timer=0, frame=0, shown='';
+const calm=matchMedia('(prefers-reduced-motion:reduce)');
+
+function draw(){
+  const end=state==='done'||state==='won', sec=Math.ceil(left/1000), eaten=Math.min(12,Math.floor((TOTAL-left)/EACH));
+  const key=state+sec+'/'+eaten;
+  if(key===shown) return;
+  shown=key;
+  num.classList.toggle('end',end);
+  num.innerHTML=end?'新年<br>快樂':`<b>${String(sec).padStart(2,'0')}</b>`;
+  hint.textContent=({idle:'點一下開始',running:`第 ${eaten+1} 顆`,won:'12 顆吃光光！',done:'時間到！'}[state]);
+  sub.textContent={idle:'吃完再點一下，抽戀愛籤',running:'吃完了就點一下！',won:'',done:'點一下再來一次，吃完記得點'}[state];
+  scene();
+}
+function tick(){
+  left=Math.max(0,endAt-Date.now());
+  if(left===0){state='done';stop()}
+  draw();
+}
+function stop(){clearInterval(timer);cancelAnimationFrame(frame)}
+function loop(){
+  if(state!=='running') return;
+  tick();
+  if(state==='running'){if(!calm.matches)scene();frame=requestAnimationFrame(loop)}
+}
+function run(){prepare();state='running';endAt=Date.now()+left;stop();timer=setInterval(tick,100);draw();frame=requestAnimationFrame(loop)}
+function restart(){stop();state='idle';left=TOTAL;draw()}
+
+// ---- 戀愛籤產生器：大字、配色、圖紋、圖案、版面、籤詩每次重新組合 ----
+// 前兩句與後兩句都押同一個韻，可以任意搭配；解籤跟著後兩句
+const FIRST=[['葡萄十二顆顆甜','鐘響人來到眼前'],['貓兒張口月兒圓','兩心相照不用言'],['春風吹到小窗邊','有人想你已多年'],['燈火一盞照無眠','思念悄悄過山巔'],
+ ['細水長流意綿綿','平淡日子也新鮮'],['桃花一朵落肩邊','香氣隨身過大年'],['雨過天青雲似綿','舊事隨風化輕煙'],['星河一路到屋簷','好夢連連伴你眠']];
+const SECOND=[ // 最後一欄是解籤，12 字以內才放得進一行
+ ['莫問緣分何時至','今年就是那一年','對方會主動靠近，大方回應'],['一句早安藏心意','換得相伴到明天','每天問候，感情慢慢升溫'],
+ ['回頭一笑天光好','良人正在你身邊','有人默默注意你，多留意'],['先把自己照顧好','自有人來把手牽','先愛自己，對的人會被吸引'],
+ ['莫急今朝問結果','好事總在轉彎前','慢慢來，再等等就有好消息'],['有話直說心更近','兩人同看一片天','有伴的更穩，單身遇知心人'],
+ ['錯過一班別心急','下一班車更有緣','別灰心，晚點來的更適合你'],['心門輕輕開一線','月老已把紅線牽','敞開心，朋友介紹的也不錯']];
+const TODO=['主動打招呼','傳第一則訊息','多抬頭看看','約人吃頓飯','整理舊照片','學一件新事物','把感謝說出口','再給一次機會','換個新髮型','早點睡','買束花給自己','答應一次邀約'];
+const LEVELS=['大吉','大吉','上吉','中吉','中吉','小吉'];
+const WORDS=['LOVE','LUCKY','SWEET','CRUSH','KISS','AMOUR'];
+const Y='#ffe600',P='#ff3fa4',O='#ff5a1f',W='#fffbe0',L='#ff9fd0',D='#4d0030';
+// 整張一個底色：[底色, 內文, 主色, 第二色, 第三色]
+const THEME=[[Y,'#b8005a',P,O,W],[P,D,Y,W,O],[O,D,Y,W,P],[L,'#a3004f',P,Y,W],[W,'#b8005a',P,Y,O],['#ffc400','#a3004f',P,W,O]];
+const rnd=n=>Math.floor(Math.random()*n), any=a=>a[rnd(a.length)];
+const last={};
+const fresh=(name,a)=>{let v;do{v=any(a)}while(a.length>1&&v===last[name]);return last[name]=v}; // 不和上一張重複
+const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=rnd(i+1);[a[i],a[j]]=[a[j],a[i]]}return a};
+
+// 籤條是 176x380 的低解析度畫布，每一格都是實心像素
+const PW=176, PH=380;
+const SEG={0:['111','101','101','101','111'],1:['010','110','010','010','111'],2:['111','001','111','100','111'],3:['111','001','111','001','111'],4:['101','101','111','001','001'],5:['111','100','111','001','111'],6:['111','100','111','101','111'],7:['111','001','010','010','010'],8:['111','101','111','101','111'],9:['111','101','111','001','111']};
+// 文字先畫成遮罩：只有「有」或「沒有」，不留半透明邊
+function mask(w,h,font,draw){
+  const m=document.createElement('canvas');m.width=w;m.height=h;
+  const q=m.getContext('2d',{willReadFrequently:true});q.font=font;draw(q);
+  const d=q.getImageData(0,0,w,h).data;
+  return (x,y)=>x>=0&&y>=0&&x<w&&y<h&&d[(y*w+x)*4+3]>120;
+}
+const BAYER=[0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5]; // 像素漸層用的網點
+// 籤上的貓：得意貓（毛色跟著籤換）、張嘴貓（原色）和全黑的走路黑貓。黑貓由幾層形狀疊成，後面的蓋住前面的；中心是 (0,0)
+const E=(cx,cy,rx,ry)=>(x,y)=>oval(x,y,cx,cy,rx,ry)<=1, Box=(x0,y0,x1,y1)=>(x,y)=>x>=x0&&x<=x1&&y>=y0&&y<=y1;
+const G=(...p)=>(x,y)=>{let hit=false;for(let i=0,j=p.length-2;i<p.length;j=i,i+=2){const [ax,ay,bx,by]=[p[i],p[i+1],p[j],p[j+1]];if((ay>y+.01)!==(by>y+.01)&&x<(bx-ax)*(y+.01-ay)/(by-ay)+ax+.01)hit=!hit}return hit};
+const FUR={w:'#fffaf0',k:'#1a1018'};
+const BLACKCAT=[['k',G(-13.5,-16,-9.5,-16,-6.5,-13,-5,-4,-3,-2,-3,3,-14.5,3,-13.5,-4)],['k',E(-3,1,12,5.5)],['k',G(1,-6,3,-13,6.5,-13,10,-8,13,-8,14,-12.5,17.5,-12.5,17.5,-7,18.5,-6,18.5,1,16.5,4,2,5)],
+    ['k',G(-14.5,0,-5,3,-11,9,-13,13.5,-16.5,13.5,-17,8)],['k',G(-6.5,4,1.5,4,-.5,11,-2.5,16.2,-5.5,16.2)],['k',G(5,4,14,2,16,8,18.5,9,18,12,14,13,11,9)],['w',Box(8,-5,8,-2)],['w',Box(13,-5,13,-2)],['w',Box(11,0,11,0)]];
+const CATINK={w:'w',s:'c',f:'a',d:'d',p:'c',e:'d',m:'d',n:'a',t:'c',q:'a'};
+let catBag=[]; // 三隻都出現過才重新洗牌，同一隻不會連續出現
+const catArt=inks=>{
+  if(!catBag.length){catBag=shuffle(['黑貓','得意貓','張嘴貓']);if(catBag.at(-1)===last.cat)catBag.reverse()}
+  last.cat=catBag.pop();
+  if(last.cat==='得意貓'){const g=face('smug');return (x,y)=>inks[CATINK[g[y+15]?.[x+15]]]}
+  if(last.cat==='張嘴貓'){const g=face('big');return (x,y)=>INK[g[y+15]?.[x+15]]} // 和倒數畫面同一隻，原色
+  return (x,y)=>{let c;for(const [k,f] of BLACKCAT)if(f(x,y))c=FUR[k];return c};
+};
+const SPARK=[['.x.x.','xxxxx','xxxxx','.xxx.','..x..'],['..x..','..x..','xxxxx','..x..','..x..'],['.x.x.','xx.xx','..x..','xx.xx','.x.x.'],['..x..','.xxx.','xxxxx','.xxx.','..x..']];
+
+// 四角：外框直角、內框往內凹成弧線，中間一個小方點。(u,v) 是 9x9 格，(0,0) 是最外角，傳回 1 主色、2 第二色
+const corner=(u,v)=>!u||!v||u>1&&v>1&&Math.abs(Math.hypot(u,v)-7.6)<.6||(u===2||v===2)&&u+v>9?1:(u===3||u===4)&&(v===3||v===4)?2:0;
+// 標題旁的花紋：u 是離標題幾格、v 是上下、n 是總長；傳回 1 主色、2 第二色
+const ORNAMENT=[
+  (u,v,n)=>u>=1&&u<=5&&Math.abs(u-3)+Math.abs(v)<=2?(u===3&&v===0?2:1):u>6&&u<n-1&&v===0?1:u===n-1&&v===0?2:0,
+  (u,v)=>v===[0,-1,-1,0,1,1][u%6]?1:v===0&&(u%6===1||u%6===4)?2:0,
+  (u,v,n)=>{const p=u%6-2;return u-p+2<=n&&p<3&&Math.abs(p)+Math.abs(v)<=1?(p===0&&v===0?2:1):0},
+  (u,v,n)=>{const p=u%7;return u-p+5<=n&&p<5&&['.x.x.','xxxxx','.xxx.','..x..'][v+1]?.[p]==='x'?(Math.floor(u/7)%2?2:1):0},
+  (u,v,n)=>v===-1&&u<n&&u%2===0?1:v===1&&u<n&&u%2===1?2:v===0?1:0
+];
+
+function makeSlip(){
+  const first=any(FIRST), second=fresh('second',SECOND), level=fresh('level',LEVELS), no=1+rnd(99), todo=fresh('todo',TODO);
+  const months=shuffle([...Array(12)].map((_,i)=>i+1)).slice(0,2+rnd(2)).sort((x,y)=>x-y);
+  const now=new Date(), year=now.getFullYear()+(now.getMonth()>9?1:0);
+  const cv=document.createElement('canvas');cv.width=PW;cv.height=PH;
+  const g=cv.getContext('2d'), dot=(c,x,y,w=1,h=1)=>{g.fillStyle=c;g.fillRect(x,y,w,h)};
+  const latin=(str,x,y,c,k=1)=>{const w=str.length*8,m=mask(w,8,'8px "Press Start 2P"',q=>q.fillText(str,0,8));
+    for(let v=0;v<8;v++)for(let u=0;u<w;u++)if(m(u,v))dot(c,x+u*k,y+v*k,k,k)};
+  const [bg,ink,a,b,c]=fresh('theme',THEME);
+  dot(bg,0,0,PW,PH);
+  // 籤等大字：點陣字放大三倍，由上往下的網點漸層，右下有深色陰影
+  const drawGlyph=(y,h)=>{
+    const k=3, m=mask(32,16,'16px DotGothic16',q=>q.fillText(level,0,14)), x0=(PW-32*k)/2, y0=y+Math.round((h-16*k)/2);
+    const on=(u,v)=>m(Math.floor(u/k),Math.floor(v/k));
+    for(let v=0;v<16*k+2;v++)for(let u=0;u<32*k+2;u++){
+      const col=on(u,v)?(BAYER[(v&3)*4+(u&3)]/16<(v/(16*k)-.15)*1.4?b:a):on(u-2,v-2)?D:0;
+      if(col)dot(col,x0+u,y0+v);
+    }
+  };
+  const drawArt=(y,h)=>{
+    const inks={a,b,c,d:D,w:W};
+    const f=catArt(inks), X=88,Y0=Math.round(y+h/2), at=(u,v)=>Math.abs(u)<22&&Math.abs(v)<17?f(u,v):undefined;
+    for(let v=-17;v<=17;v++)for(let u=-22;u<=22;u++){
+      const t=at(u,v), yy=Y0+v*2-1;
+      const col=t?t:at(u-1,v)||at(u+1,v)||at(u,v-1)||at(u,v+1)?D:0;
+      if(col&&yy>=y&&yy+2<=y+h)dot(col,X+u*2-1,yy,2,2);
+    }
+    // 裝飾隨機散落在貓的兩邊：數量、位置、形狀、大小、顏色每次都不同，彼此不重疊
+    const put=[];
+    for(const side of shuffle([0,1])){
+      const want=2+rnd(4);
+      for(let tries=0,n=0;tries<60&&n<want;tries++){
+        const k=any([1,2,2]), size=5*k, x=(side?131:12)+rnd(34-size), yy=y+1+rnd(h-6-size);
+        if(put.some(([X,Y2,S])=>x<X+S+4&&X<x+size+4&&yy<Y2+S+4&&Y2<yy+size+4))continue;
+        put.push([x,yy,size]);n++;
+        const col=any([b,b,a,c]);
+        any(SPARK).forEach((row,v)=>[...row].forEach((q,u)=>q==='x'&&dot(col,x+u*k,yy+v*k,k,k)));
+      }
+    }
+  };
+  let poemY=0;
+  const drawPoem=(y,h)=>{
+    poemY=y; // 籤詩等放大後再寫（見 fitSlip）
+  };
+  // 雙線外框
+  for(const o of [3,7]){dot(a,21,o,PW-42,2);dot(a,21,PH-2-o,PW-42,2);dot(a,o,21,2,PH-42);dot(a,PW-2-o,21,2,PH-42)}
+  for(let v=0;v<9;v++)for(let u=0;u<9;u++){const t=corner(u,v);if(!t)continue;
+    const x=3+u*2,y=3+v*2;for(const X of [x,PW-2-x])for(const Y of [y,PH-2-y])dot(t===1?a:b,X,Y,2,2)}
+  // 標題
+  const word=fresh('word',WORDS);
+  const wx=88-word.length*8+1;
+  latin(word,wx+1,13,D,2);latin(word,wx,12,a,2);
+  // 標題兩邊的花紋，左右對稱，從靠近標題的地方往外畫
+  const orn=any(ORNAMENT), room=wx-8-22;
+  for(let u=0;u<room;u+=2)for(let v=-6;v<=6;v+=2){const t=orn(u/2,v/2,room/2);if(!t)continue;
+    const col=t===1?a:b;dot(col,wx-8-u,19+v,2,2);dot(col,PW-2-(wx-8-u),19+v,2,2)}
+
+  // 順序固定：籤詩、籤等、貓
+  let y=34;for(const [h,f] of [[112,drawPoem],[58,drawGlyph],[70,drawArt]]){f(y,h);y+=h}
+  // 桃花旺的月份：先寫說明，下面 1 到 12 月，亮起來的是好月份
+  const labelY=y+15;
+  for(const x of [43,128])['.x.x.','xxxxx','xxxxx','.xxx.','..x..'].forEach((row,v)=>[...row].forEach((q,u)=>q==='x'&&dot(ink,x+u,labelY-2+v)));
+  y+=28;
+  for(let i=1;i<=12;i++){const n=String(i),x0=13+(i-1)*12.5|0;if(months.includes(i))dot(b,x0,y,12,12);
+    [...n].forEach((d,j)=>SEG[d].forEach((row,v)=>[...row].forEach((q,u)=>q==='1'&&dot(D,x0+(n.length>1?2:4)+j*4+u,y+3+v))))}
+  y+=12;
+  // 解籤用比較小的像素字，等知道放大倍數後再畫（見 fitSlip）
+  cv.notes={bg,b,orn,poem:[...first,second[0],second[1]],poemY,ink,a,labelY,y:y+14,mean:second[2],todo,no:`${year} No${String(no).padStart(2,'0')}`};
+  cv.setAttribute('role','img');
+  cv.setAttribute('aria-label',`戀愛籤第 ${no} 籤，${level}。${[...first,second[0],second[1]].join('，')}。${second[2]}。宜${todo}。桃花月：${months.join('、')} 月。`);
+  return cv;
+}
+// 「再玩一次」按鈕：和籤同一組顏色、邊角和標題花紋；k 是像素倍數，T 是文字倍數，unit 是一格等於幾 CSS px
+function drawAgain(k,T,unit){
+  const {bg,ink,a,b,orn}=slipArt.notes, H=Math.round(48/unit), btn=$('again'), cv=btn.firstElementChild, g=cv.getContext('2d');
+  cv.width=PW*k;cv.height=H*k;btn.style.width=PW*unit+'px';btn.style.height=H*unit+'px';
+  const dot=(c,x,y,w=2,h=2)=>{g.fillStyle=c;g.fillRect(x*k,y*k,w*k,h*k)};
+  dot(bg,0,0,PW,H);
+  dot(a,8,2,PW-16,2);dot(a,8,H-4,PW-16,2);dot(a,2,8,2,H-16);dot(a,PW-4,8,2,H-16);
+  for(const [u,v,c] of [[1,3,a],[2,3,a],[2,2,a],[3,2,a],[3,1,a]])for(const x of [2+u*2,PW-4-u*2])for(const y of [2+v*2,H-4-v*2])dot(c,x,y);
+  // 四角挖空，外形跟著框線往內凹
+  for(let v=0;v<3;v++)for(let u=0;u<3;u++)if(u+v<4)for(const x of [u*2,PW-2-u*2])for(const y of [v*2,H-2-v*2])g.clearRect(x*k,y*k,2*k,2*k);
+  const label='再玩一次', half=Math.ceil(32*T/k), mid=Math.round(H/2)-1, room=88-half-6-14;
+  for(let u=0;u<room;u+=2)for(let v=-6;v<=6;v+=2){const t=orn(u/2,v/2,room/2);if(t)for(const x of [86-half-6-u,88+half+6+u])dot(t===1?a:b,x,mid+v)}
+  const m=mask(64,16,'16px DotGothic16',q=>q.fillText(label,0,14)), x0=88*k-32*T, y0=Math.round(H*k/2)-8*T;
+  g.fillStyle=ink;for(let v=0;v<16;v++)for(let u=0;u<64;u++)if(m(u,v))g.fillRect(x0+u*T,y0+v*T,T,T);
+}
+// 籤條放大成整數倍，像素才會整齊；解籤小字直接用螢幕像素畫，大小約是籤詩的三分之二
+let slipArt;
+function fitSlip(){
+  if(!slipArt)return;
+  const d=window.devicePixelRatio||1, room=Math.min(innerHeight-96,900), fit=Math.floor(room*d/PH), k=Math.max(2,fit), T=Math.max(1,Math.round(k*.66)), t=T;
+  const cv=document.createElement('canvas'), g=cv.getContext('2d'), {ink,a,y,labelY,mean,todo,no,poem,poemY}=slipArt.notes;
+  cv.width=PW*k;cv.height=PH*k;cv.style.width=(fit<2?Math.max(room,440)*PW/PH:PW*k/d)+'px';
+  if(fit<2)cv.style.imageRendering='auto'; // 螢幕太矮放不下兩倍，平滑縮小
+  
+  g.imageSmoothingEnabled=false;g.drawImage(slipArt,0,0,cv.width,cv.height);
+  const put=(str,x,y,c,font,w,h,base,t=T)=>{const m=mask(str.length*w,h,font,q=>q.fillText(str,0,base));g.fillStyle=c;
+    for(let v=0;v<h;v++)for(let u=0;u<str.length*w;u++)if(m(u,v))g.fillRect(x+u*t,y+v*t,t,t)};
+  const dots=(str,x,y,c,q=t)=>put(str,x,y,c,'16px DotGothic16',16,16,14,q), mid=(str,y,c)=>dots(str,Math.round((PW*k-str.length*16*t)/2),y*k-8*t,c);
+  poem.forEach((line,i)=>[...line].forEach((ch,j)=>dots(ch,(130-i*33)*k,(poemY+j*16)*k,ink,k)));
+  const x=Math.round((PW*k-(20+todo.length*16)*t)/2), todoY=(y+14)*k;
+  mid('桃花旺的月份',labelY,ink);mid(mean,y,D);
+  g.fillStyle=a;g.fillRect(x,todoY,16*t,16*t);
+  dots('宜',x,todoY,D);dots(todo,x+20*t,todoY,ink);
+  put(no,Math.round((PW*k-no.length*8*t)/2),todoY+18*k,ink,'8px "Press Start 2P"',8,8,8);
+  for(const n of ['role','aria-label'])cv.setAttribute(n,slipArt.getAttribute(n));
+  $('paper').replaceChildren(cv);
+  drawAgain(k,T,parseFloat(cv.style.width)/PW);
+}
+addEventListener('resize',fitSlip);
+let fontsReady;
+function prepare(){ // 開始倒數時先載入字型
+  const all=JSON.stringify([FIRST,SECOND,TODO,LEVELS])+'桃花旺的月份宜再玩一次';
+  fontsReady??=Promise.allSettled([['16px DotGothic16',all],['8px "Press Start 2P"','LOVE0123456789']].map(([f,t])=>document.fonts.load(f,t)));
+}
+async function win(){
+  stop();state='won';draw();
+  await Promise.race([fontsReady,new Promise(ok=>setTimeout(ok,1500))]);
+  slipArt=makeSlip();fitSlip();
+  $('used').textContent=(`你花了 ${Math.max(1,Math.round((TOTAL-left)/1000))} 秒吃完 12 顆葡萄`);
+  slip.showModal();slip.scrollTop=0;
+}
+
+stage.addEventListener('click',()=>{
+  if(state==='running'){
+    if(endAt-Date.now()>TOTAL-600) return; // 避免連點兩下直接抽籤
+    tick();
+    if(state==='running') win();
+  }else if(state==='done') restart();
+  else if(state==='idle') run();
+});
+const again=()=>{if(state!=='won')return;restart();stage.focus({preventScroll:true})};
+$('again').addEventListener('click',()=>{slip.close();again()});
+slip.addEventListener('close',again); // 按 Esc 關掉也算
+document.addEventListener('visibilitychange',()=>{if(state==='running')tick()});
+
+// 頁面更新時接著倒數
+const hot=window.claude?.hot;
+hot?.snapshot?.(()=>({left:state==='running'?Math.max(0,endAt-Date.now()):TOTAL}));
+const start=d=>{if(state==='idle'&&d?.left>0&&d.left<TOTAL){left=d.left;run()}else draw()};
+hot?.ready?hot.ready(start):start(hot?.data);
+draw();
+}
+</script>
+</body>
+</html>
