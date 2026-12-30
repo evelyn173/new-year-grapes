@@ -444,25 +444,32 @@ function prepare(){ // 開始倒數時先載入字型
 }
 // 儲存：把籤做成 PNG，開啟裝置的分享選單；不支援分享的瀏覽器就直接下載
 // 圖要在按之前先做好，因為 iPhone 只允許點擊當下立刻開分享
-let picture=null, sharing=false;
+let picture=null, making=null, sharing=false;
 function makePicture(){
   picture=null;
   const src=$('paper').firstElementChild, art=slipArt, n=Math.ceil(1056/src.width), cv=document.createElement('canvas'), g=cv.getContext('2d');
   cv.width=src.width*n;cv.height=src.height*n;g.imageSmoothingEnabled=false;g.drawImage(src,0,0,cv.width,cv.height);
-  cv.toBlob(b=>{if(b&&art===slipArt)picture=new File([b],`${slip.getAttribute('aria-label')}-${art.notes.no.replace(' ','-')}.png`,{type:'image/png'})},'image/png');
+  making=new Promise(ok=>cv.toBlob(b=>{if(b&&art===slipArt)picture=new File([b],`${slip.getAttribute('aria-label')}-${art.notes.no.replace(' ','-')}.png`,{type:'image/png'});ok()},'image/png'));
 }
-function download(file){
+// 放在 Claude 上時，網頁不能自己下載，要用它提供的下載功能
+const claudeSave=window.claude?.use?.('downloads').catch(()=>null);
+async function download(file){
+  const box=await claudeSave;
+  if(box)return box.save({filename:file.name,data:file}).catch(()=>{}); // 被拒絕或自己取消都不用處理
   const a=document.createElement('a');a.href=URL.createObjectURL(file);a.download=file.name;
   slip.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
 }
 async function save(){
-  if(!picture||sharing)return;
-  const file=picture;
-  if(!navigator.canShare?.({files:[file]}))return download(file);
+  if(sharing)return;
   sharing=true;
-  try{await navigator.share({files:[file]})}
-  catch(e){if(e.name!=='AbortError')download(file)} // AbortError 是自己關掉分享選單
-  finally{sharing=false}
+  try{
+    if(!picture)await making; // 按得太快，圖還沒做好
+    const file=picture;
+    if(!file)return;
+    if(!navigator.canShare?.({files:[file]}))return await download(file);
+    try{await navigator.share({files:[file]})}
+    catch(e){if(e.name!=='AbortError')await download(file)} // AbortError 是自己關掉分享選單
+  }finally{sharing=false}
 }
 async function win(){
   stop();state='won';draw();
