@@ -35,7 +35,7 @@ dialog::backdrop{background:#08070ce6}
 #paper canvas{margin:0 auto}
 #paper canvas{animation:pop .5s steps(8)}
 @keyframes pop{from{transform:translateY(-110vh)}}
-#used{margin:4px 0;font-size:16px;line-height:1.4}
+#used{margin:4px 0;font-size:16px;line-height:1.4;white-space:nowrap}
 main{position:relative}
 #choice{position:absolute;left:0;right:0;display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
 #choice button{pointer-events:auto}
@@ -44,8 +44,8 @@ main{position:relative}
 #again{padding:0 24px;margin-top:4px;line-height:44px}
 /* 螢幕矮的時候縮小間距，籤不用跟著變小 */
 .tight{padding:2px}
-.tight #used{margin:0 0 2px;line-height:20px}
-.tight #again{margin-top:2px;line-height:28px}
+.tight #used{margin:0 0 2px;line-height:1.05}
+.tight #again{margin-top:2px;line-height:26px}
 #save canvas,#choice canvas{width:100%;height:100%}
 #again:hover{text-decoration:underline;text-underline-offset:4px}
 #save:hover,#choice button:hover{filter:brightness(1.08) saturate(1.2)}
@@ -436,13 +436,17 @@ function renderSlip(k){
 }
 function fitSlip(){
   if(!slipArt)return;
-  const d=window.devicePixelRatio||1, room=Math.min(innerHeight-96,900), fit=Math.floor(room*d/PH), k=Math.max(2,fit), T=textScale(k), cv=renderSlip(k);
+  const d=window.devicePixelRatio||1, room=Math.min((innerHeight-74)/1.039,900), fit=Math.floor(room*d/PH), k=Math.max(2,fit), cv=renderSlip(k);
   cv.style.width=(fit<2?Math.max(room,440)*PW/PH:PW*k/d)+'px';
   if(fit<2)cv.style.imageRendering='auto'; // 螢幕太矮放不下兩倍，平滑縮小
   $('paper').replaceChildren(cv);
-  const unit=parseFloat(cv.style.width)/PW, tight=innerHeight-PH*unit<136;
+  const wide=parseFloat(cv.style.width), unit=wide/PW, used=$('used');
+  // 「你花了幾秒」那行放大到剛好和籤一樣寬
+  const pen=document.createElement('canvas').getContext('2d');pen.font='100px '+getComputedStyle(used).fontFamily;
+  const size=wide/pen.measureText(used.textContent).width*100;used.style.fontSize=size+'px';
+  const tight=innerHeight-PH*unit<120+size*1.4;
   slip.classList.toggle('tight',tight);
-  pixelButton($('save'),'儲存',slipArt.notes,PW,k,T,unit,tight?40:48);
+  pixelButton($('save'),'儲存',slipArt.notes,PW,k,k,unit,tight?40:48);
 }
 addEventListener('resize',()=>{fitSlip();drawMiss();drawChoice()});
 let fontsReady;
@@ -481,8 +485,8 @@ async function save(){
 async function win(){
   stop();state='won';draw();
   await Promise.race([fontsReady,new Promise(ok=>setTimeout(ok,1500))]);
-  slipArt=makeSlip(late?LUCK:LOVE);slip.setAttribute('aria-label',(late?LUCK:LOVE).name);fitSlip();makePicture();
   $('used').textContent=late?`沒吃完也沒關係，${YEAR} 一樣有好運`:`你花了 ${Math.max(1,Math.round((TOTAL-left)/1000))} 秒吃完 12 顆葡萄`;
+  slipArt=makeSlip(late?LUCK:LOVE);slip.setAttribute('aria-label',(late?LUCK:LOVE).name);fitSlip();makePicture();
   slip.showModal();slip.scrollTop=0;
 }
 
