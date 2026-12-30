@@ -370,6 +370,8 @@ function makeSlip(set){
   cv.setAttribute('aria-label',`${set.name}第 ${no} 籤，${level}。${[...first,second[0],second[1]].join('，')}。${second[2]}。宜${todo}。${set.months}：${months.join('、')} 月。`);
   return cv;
 }
+// 中文直接用原字型寫，和「你花了幾秒」那行一樣清楚；一個字寬 16*t
+const write=(g,str,x,y,c,t)=>{g.fillStyle=c;g.font=16*t+'px DotGothic16';g.fillText(str,x,y+14*t)};
 // 像素按鈕：和籤同一組顏色、邊角和標題花紋；w 是寬幾格，k 是像素倍數，T 是文字倍數，unit 是一格等於幾 CSS px
 function pixelButton(btn,label,{bg,ink,a,b,orn},w,k,T,unit,tall=48){
   const H=Math.round(tall/unit), cv=btn.firstElementChild, g=cv.getContext('2d');
@@ -382,10 +384,9 @@ function pixelButton(btn,label,{bg,ink,a,b,orn},w,k,T,unit,tall=48){
   // 四角挖空，外形跟著框線往內凹
   for(let v=0;v<3;v++)for(let u=0;u<3;u++)if(u+v<4)for(const x of [u*2,w-2-u*2])for(const y of [v*2,H-2-v*2])g.clearRect(x*k,y*k,2*k,2*k);
   }
-  const font='16px DotGothic16', len=[...label].reduce((n,ch)=>n+(ch<'~'?8:16),0), half=Math.ceil(len/2*T/k), mid=Math.round(H/2)-1, room=w/2-half-6-14;
+  const len=[...label].reduce((n,ch)=>n+(ch<'~'?8:16),0), half=Math.ceil(len/2*T/k), mid=Math.round(H/2)-1, room=w/2-half-6-14;
   if(orn)for(let u=0;u<room;u+=2)for(let v=-6;v<=6;v+=2){const t=orn(u/2,v/2,room/2);if(t)for(const x of [w/2-2-half-6-u,w/2+half+6+u])dot(t===1?a:b,x,mid+v)}
-  const m=mask(len,16,font,q=>q.fillText(label,0,14)), x0=Math.round(w*k/2-len/2*T), y0=Math.round(H*k/2)-8*T;
-  g.fillStyle=ink;for(let v=0;v<16;v++)for(let u=0;u<len;u++)if(m(u,v))g.fillRect(x0+u*T,y0+v*T,T,T);
+  write(g,label,Math.round(w*k/2-len/2*T),Math.round(H*k/2)-8*T,ink,T);
 }
 // 60 秒到了的兩個按鈕，排在圓圈下面
 // 「殘念」：和籤上的運勢大字同一種做法，洋紅到白的網點漸層，右下加陰影
@@ -413,17 +414,15 @@ function drawChoice(){
 }
 // 籤條放大成整數倍，像素才會整齊；解籤小字直接用螢幕像素畫，大小約是籤詩的三分之二
 let slipArt;
-function fitSlip(){
-  if(!slipArt)return;
-  const d=window.devicePixelRatio||1, room=Math.min(innerHeight-96,900), fit=Math.floor(room*d/PH), k=Math.max(2,fit), T=Math.max(1,Math.round(k*.66)), t=T;
-  const cv=document.createElement('canvas'), g=cv.getContext('2d'), {shade,on,strong,title,word,ink,a,y,labelY,mean,todo,no,poem,poemY}=slipArt.notes;
-  cv.width=PW*k;cv.height=PH*k;cv.style.width=(fit<2?Math.max(room,440)*PW/PH:PW*k/d)+'px';
-  if(fit<2)cv.style.imageRendering='auto'; // 螢幕太矮放不下兩倍，平滑縮小
+const textScale=k=>Math.max(1,Math.round(k*.66));
+function renderSlip(k){
+  const t=textScale(k), cv=document.createElement('canvas'), g=cv.getContext('2d'), {shade,on,strong,title,word,ink,a,y,labelY,mean,todo,no,poem,poemY}=slipArt.notes;
+  cv.width=PW*k;cv.height=PH*k;
   
   g.imageSmoothingEnabled=false;g.drawImage(slipArt,0,0,cv.width,cv.height);
-  const put=(str,x,y,c,font,w,h,base,t=T)=>{const m=mask(str.length*w,h,font,q=>q.fillText(str,0,base));g.fillStyle=c;
-    for(let v=0;v<h;v++)for(let u=0;u<str.length*w;u++)if(m(u,v))g.fillRect(x+u*t,y+v*t,t,t)};
-  const dots=(str,x,y,c,q=t)=>put(str,x,y,c,'16px DotGothic16',16,16,14,q), mid=(str,y,c)=>dots(str,Math.round((PW*k-str.length*16*t)/2),y*k-8*t,c);
+  const put=(str,x,y,c,font,w,h,base,s=t)=>{const m=mask(str.length*w,h,font,q=>q.fillText(str,0,base));g.fillStyle=c;
+    for(let v=0;v<h;v++)for(let u=0;u<str.length*w;u++)if(m(u,v))g.fillRect(x+u*s,y+v*s,s,s)};
+  const dots=(str,x,y,c,q=t)=>write(g,str,x,y,c,q), mid=(str,y,c)=>dots(str,Math.round((PW*k-str.length*16*t)/2),y*k-8*t,c);
   poem.forEach((line,i)=>[...line].forEach((ch,j)=>dots(ch,(130-i*33)*k,(poemY+j*16)*k,ink,k)));
   const x=Math.round((PW*k-(20+todo.length*16)*t)/2), todoY=(y+14)*k;
   const q=Math.round(k*1.35), hx=Math.round((PW*k-(word.length*8-1)*q)/2), hy=20*k-Math.round(3.5*q);
@@ -433,6 +432,13 @@ function fitSlip(){
   dots('宜',x,todoY,on);dots(todo,x+20*t,todoY,ink);
   put(no,Math.round((PW*k-no.length*8*t)/2),todoY+18*k,ink,'8px "Press Start 2P"',8,8,8);
   for(const n of ['role','aria-label'])cv.setAttribute(n,slipArt.getAttribute(n));
+  return cv;
+}
+function fitSlip(){
+  if(!slipArt)return;
+  const d=window.devicePixelRatio||1, room=Math.min(innerHeight-96,900), fit=Math.floor(room*d/PH), k=Math.max(2,fit), T=textScale(k), cv=renderSlip(k);
+  cv.style.width=(fit<2?Math.max(room,440)*PW/PH:PW*k/d)+'px';
+  if(fit<2)cv.style.imageRendering='auto'; // 螢幕太矮放不下兩倍，平滑縮小
   $('paper').replaceChildren(cv);
   const unit=parseFloat(cv.style.width)/PW, tight=innerHeight-PH*unit<136;
   slip.classList.toggle('tight',tight);
@@ -449,8 +455,7 @@ function prepare(){ // 開始倒數時先載入字型
 let picture=null, making=null, sharing=false;
 function makePicture(){
   picture=null;
-  const src=$('paper').firstElementChild, art=slipArt, n=Math.ceil(1056/src.width), cv=document.createElement('canvas'), g=cv.getContext('2d');
-  cv.width=src.width*n;cv.height=src.height*n;g.imageSmoothingEnabled=false;g.drawImage(src,0,0,cv.width,cv.height);
+  const art=slipArt, cv=renderSlip(6); // 1056x2280
   making=new Promise(ok=>cv.toBlob(b=>{if(b&&art===slipArt)picture=new File([b],`${slip.getAttribute('aria-label')}-${art.notes.no.replace(' ','-')}.png`,{type:'image/png'});ok()},'image/png'));
 }
 // 放在 Claude 上時，網頁不能自己下載，要用它提供的下載功能
